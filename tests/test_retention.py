@@ -201,35 +201,6 @@ def test_reclaim_shrinks_the_file_after_deletes(tmp_path):
     assert freed > 0 and path.stat().st_size < big / 2
 
 
-def test_legacy_database_is_converted_once(tmp_path):
-    path = tmp_path / "old.db"
-    raw = sqlite3.connect(path)  # created without auto_vacuum, as before this milestone
-    raw.execute("PRAGMA journal_mode = WAL")
-    raw.executescript(db.MIGRATIONS[0] + db.MIGRATIONS[1])
-    raw.execute(f"PRAGMA user_version = {len(db.MIGRATIONS)}")
-    raw.commit()
-    raw.close()
-    c = db.connect(path)
-    assert c.execute("PRAGMA auto_vacuum").fetchone()[0] == 0
-    reclaim(c)
-    assert c.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
-    c.close()
-
-
-def test_large_legacy_database_is_left_alone(tmp_path, monkeypatch, caplog):
-    path = tmp_path / "old.db"
-    raw = sqlite3.connect(path)
-    raw.execute("PRAGMA journal_mode = WAL")
-    raw.executescript(db.MIGRATIONS[0] + db.MIGRATIONS[1])
-    raw.commit()
-    raw.close()
-    monkeypatch.setattr(retention.settings, "LEGACY_VACUUM_MAX_BYTES", 1)
-    c = db.connect(path)
-    reclaim(c)
-    assert c.execute("PRAGMA auto_vacuum").fetchone()[0] == 0 and "manual VACUUM" in caplog.text
-    c.close()
-
-
 # ---------------------------------------------------------------- runner
 
 

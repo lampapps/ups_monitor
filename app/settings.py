@@ -129,8 +129,6 @@ ROLLUP_CHUNK_S = 86400  # one transaction per day of data, so the poller is neve
 PURGE_BATCH_ROWS = 20000
 VACUUM_PAGES_PER_STEP = 2000
 VACUUM_MAX_STEPS = 200
-# A database created before auto_vacuum was enabled is converted once, but only if it is small.
-LEGACY_VACUUM_MAX_BYTES = 64 * 1024 * 1024
 NOTIFY_QUEUE_MAX = 100
 NOTIFY_RETRY_DELAYS_S = (5, 30)
 # Upper bound on waiting for queued mail just before this host powers off.

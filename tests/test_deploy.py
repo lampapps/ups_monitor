@@ -183,22 +183,9 @@ def test_bootstrap_defaults_to_opt_ups_monitor():
     assert "/opt/ups-monitor" in bootstrap().stdout
 
 
-def test_bootstrap_imports_an_existing_install_and_takes_over_its_units(tmp_path):
-    old = tmp_path / "old"
-    (old / "keys").mkdir(parents=True)
-    (old / "config.yaml").write_text("ups: {host: x}\n")
-    (old / ".env").write_text("")
-    target = tmp_path / "new"
-    out = bootstrap("--dir", target, "--import-from", old, "--install-units").stdout
-    for item in ("config.yaml", ".env", "keys"):
-        assert f"+ cp -a {old}/{item} {target}/{item}" in out
-    assert "--user no-such-account --take-over" in out
-
-
 @pytest.mark.parametrize(
     "args",
-    [["--user", "root"], ["--dir", "relative"], ["--name", "Bad_Name"], ["--ref", "a;b"], ["--import-from", "/nonexistent"],
-     ["--bogus"]],
+    [["--user", "root"], ["--dir", "relative"], ["--name", "Bad_Name"], ["--ref", "a;b"], ["--bogus"]],
 )
 def test_bootstrap_rejects_bad_arguments(args):
     assert subprocess.run(["bash", str(BOOTSTRAP), "--dry-run", *args], capture_output=True, timeout=30).returncode != 0

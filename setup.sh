@@ -79,7 +79,7 @@ fi
 # 5. SSH key used to shut down the other machines
 if [[ ! -f keys/ups_shutdown ]]; then
     ssh-keygen -q -t ed25519 -N "" -C "ups_monitor@$(hostname)" -f keys/ups_shutdown
-    echo "Generated keys/ups_shutdown (new key: every shutdown target needs it; to keep an existing one, copy keys/ from the old install first)"
+    echo "Generated keys/ups_shutdown (every shutdown target needs its public key)"
 fi
 chmod 600 keys/ups_shutdown
 touch keys/known_hosts

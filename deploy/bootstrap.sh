@@ -3,7 +3,7 @@
 # virtual environment, and the command that opens the admin console. Run as root, safe to re-run.
 #
 #   sudo bash bootstrap.sh [--user NAME] [--dir DIR] [--name NAME] [--ref TAG] [--yes] [--no-deps]
-#                          [--install-units] [--import-from DIR] [--python CMD] [--dry-run]
+#                          [--install-units] [--python CMD] [--dry-run]
 #
 # The tree in DIR belongs to root and the services never write to it. The web service and the monitor run as the
 # system account NAME (default ups-monitor: no login shell, no password, not in sudo), which may read the config and
@@ -13,10 +13,6 @@
 # installed but not the default is used; --python CMD chooses one explicitly.
 # It never starts the services unless you pass --install-units: configure first
 # (the console's Service tab, or `sudo DIR/deploy/install.sh`, installs them afterwards).
-#
-# --import-from DIR  move an existing install (for example a clone run as your own user) into the new tree: copies its
-#                    config.yaml, .env, keys/ (the SSH key the shutdown targets already trust, and known_hosts) and
-#                    data/ (the database). Stop that install's services first. Nothing is changed in DIR.
 set -euo pipefail
 
 # ---- this install's identity -----------------------------------------------------------------------------
@@ -31,7 +27,6 @@ REF=""
 YES=0
 DEPS=1
 INSTALL_UNITS=0
-IMPORT_FROM=""
 DRY=0
 PYTHON_CMD=""   # interpreter handed to setup.sh (--python, else found by find_python); empty = setup.sh's python3
 
@@ -40,7 +35,7 @@ say() { echo "==> $*"; }
 
 usage() {
     echo "Usage: sudo bash bootstrap.sh [--user NAME] [--dir DIR] [--name NAME] [--ref TAG] [--yes] [--no-deps]" >&2
-    echo "                            [--install-units] [--import-from DIR] [--python CMD] [--dry-run]" >&2
+    echo "                            [--install-units] [--python CMD] [--dry-run]" >&2
     exit 2
 }
 
@@ -53,7 +48,6 @@ while (($#)); do
         --yes) YES=1; shift ;;
         --no-deps) DEPS=0; shift ;;
         --install-units) INSTALL_UNITS=1; shift ;;
-        --import-from) [[ $# -ge 2 ]] || usage; IMPORT_FROM=$2; shift 2 ;;
         --python) [[ $# -ge 2 ]] || usage; PYTHON_CMD=$2; shift 2 ;;
         --dry-run) DRY=1; shift ;;
         -h|--help) usage ;;
@@ -66,11 +60,6 @@ done
 DIR=${DIR:-/opt/$NAME}
 [[ $DIR =~ ^/[A-Za-z0-9_./-]*[A-Za-z0-9_-]$ ]] || die "--dir must be an absolute path of letters, digits and _ . / -"
 [[ -z $REF || $REF =~ ^[A-Za-z0-9._/-]+$ ]] || die "unsupported characters in --ref"
-if [[ -n $IMPORT_FROM ]]; then
-    [[ $IMPORT_FROM =~ ^/[A-Za-z0-9_./-]*[A-Za-z0-9_-]$ ]] || die "--import-from must be an absolute path of letters, digits and _ . / -"
-    [[ -f $IMPORT_FROM/config.yaml ]] || die "--import-from: $IMPORT_FROM/config.yaml was not found"
-    [[ $IMPORT_FROM != "$DIR" ]] || die "--import-from must differ from --dir"
-fi
 if [[ -n $PYTHON_CMD ]]; then
     PYTHON_CMD=$(command -v "$PYTHON_CMD" 2>/dev/null) || die "--python: $PYTHON_CMD was not found"
 fi
@@ -164,34 +153,9 @@ ensure_clone() {
     run git -c advice.detachedHead=false clone --quiet --branch "$ref" "$REPO_URL" "$DIR"
 }
 
-import_install() {  # copy what an earlier install owns into the new tree, never over files that already exist
-    local item
-    for item in config.yaml .env keys data; do
-        [[ -e $IMPORT_FROM/$item ]] || continue
-        if [[ -e $DIR/$item ]]; then
-            echo "warning: $DIR/$item exists; not replaced by $IMPORT_FROM/$item" >&2
-            continue
-        fi
-        say "importing $item from $IMPORT_FROM"
-        run cp -a "$IMPORT_FROM/$item" "$DIR/$item"
-    done
-}
-
-check_old_services() {
-    command -v systemctl >/dev/null 2>&1 || return 0
-    local unit
-    for unit in ups-monitor ups-web; do
-        if systemctl is-active --quiet "$unit.service" 2>/dev/null; then
-            die "$unit.service is running; stop and disable the old install first: systemctl disable --now ups-monitor ups-web"
-        fi
-    done
-}
-
 ((DEPS)) && ensure_dependencies
-[[ -z $IMPORT_FROM ]] || check_old_services
 ensure_user
 ensure_clone
-[[ -z $IMPORT_FROM ]] || import_install
 
 say "setting up the virtual environment and the config files"
 if ((DRY)); then
@@ -204,9 +168,7 @@ say "installing the command /usr/local/bin/$NAME"
 run "$DIR/deploy/install.sh" --name "$NAME" --wrapper-only
 if ((INSTALL_UNITS)); then
     say "installing the systemd units"
-    takeover=()
-    [[ -z $IMPORT_FROM ]] || takeover=(--take-over)
-    run "$DIR/deploy/install.sh" --name "$NAME" --user "$SVC_USER" ${takeover[@]+"${takeover[@]}"}
+    run "$DIR/deploy/install.sh" --name "$NAME" --user "$SVC_USER"
 fi
 
 cat <<EOF
@@ -215,7 +177,7 @@ Done. Next:
   1. Run:  $NAME          (opens the admin console as root through sudo, from any admin account)
   2. Config tab: edit config.yaml (UPS address, shutdown machines, email) and .env (SMTP login, Kuma URL).
   3. Machines tab: copy the public key and the setup-target.sh command to each machine that should be shut down,
-     then run the readiness check.${IMPORT_FROM:+ (The imported key is already trusted by the machines you set up before.)}
+     then run the readiness check.
   4. Service tab: install the services$( ((INSTALL_UNITS)) && echo " (already done)" ), or: sudo $DIR/deploy/install.sh --user $SVC_USER
   5. Open http://127.0.0.1:8080/ (web.host and web.port in config.yaml).
 Later, to move to a newer release: $NAME update

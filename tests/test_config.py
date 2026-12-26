@@ -65,9 +65,3 @@ def test_bad_values_rejected(tmp_path):
     text = "ups:\n  host: x\nshutdown:\n  runtime_threshold_minutes: 0\n"
     with pytest.raises(ConfigError, match="runtime_threshold_minutes"):
         load_config(write(tmp_path, text), env={})
-
-
-def test_the_removed_check_now_key_is_still_accepted(tmp_path):
-    cfg = load_config(write(tmp_path, "ups:\n  host: x\nweb:\n  allow_check_now: false\n"), env={})
-    assert cfg.web.port == 8080 and not hasattr(cfg.web, "allow_check_now")
-

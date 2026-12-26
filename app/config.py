@@ -103,15 +103,6 @@ class WebConfig(_Model):
     host: str = "0.0.0.0"
     port: int = Field(8080, ge=1, le=65535)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_removed_keys(cls, data):
-        # The dashboard no longer has a "Check now" button (it moved to the admin console); an old config.yaml
-        # that still sets web.allow_check_now must keep loading.
-        if isinstance(data, dict):
-            data = {k: v for k, v in data.items() if k != "allow_check_now"}
-        return data
-
 
 class RetentionConfig(_Model):
     raw_days: int = Field(30, ge=1)

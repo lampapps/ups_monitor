@@ -4,7 +4,6 @@ Raw rows are only ever deleted after they have been rolled up.
 """
 
 import logging
-import os
 import sqlite3
 import threading
 import time
@@ -124,8 +123,6 @@ def _freelist(conn: sqlite3.Connection) -> int:
 
 def reclaim(conn: sqlite3.Connection) -> int:
     """Give free pages back to the filesystem. Returns pages freed."""
-    if conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 0:
-        _convert_legacy(conn)
     before = _freelist(conn)
     for _ in range(settings.VACUUM_MAX_STEPS):
         if _freelist(conn) == 0:
@@ -133,17 +130,6 @@ def reclaim(conn: sqlite3.Connection) -> int:
         conn.execute(f"PRAGMA incremental_vacuum({settings.VACUUM_PAGES_PER_STEP})").fetchall()
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
     return before - _freelist(conn)
-
-
-def _convert_legacy(conn: sqlite3.Connection) -> None:
-    """One-time VACUUM so an older database can use incremental vacuum; skipped when it would block too long."""
-    path = conn.execute("PRAGMA database_list").fetchone()[2]
-    if not path or os.path.getsize(path) > settings.LEGACY_VACUUM_MAX_BYTES:
-        log.warning("database predates auto_vacuum and is large; run a manual VACUUM to enable space reclaim")
-        return
-    conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
-    conn.execute("VACUUM")
-    log.info("converted database to incremental auto_vacuum")
 
 
 class RetentionRunner:

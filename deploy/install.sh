@@ -10,7 +10,8 @@
 # The first install defaults to the account ups-monitor (made by deploy/bootstrap.sh). The services never run as
 # root; the code tree stays root's and read-only to them, and they may write only data/ and keys/.
 # --wrapper-only  install only the command (deploy/bootstrap.sh does this before the config exists).
-# --take-over     replace the units of another install (one that moves here, see bootstrap.sh --import-from).
+# --take-over     replace the units of another install on this host (otherwise refused, so a development clone
+#                 never overwrites production's units).
 # UPS_UNIT_DIR and UPS_SUDOERS_DIR override /etc/systemd/system and /etc/sudoers.d (for tests).
 set -euo pipefail
 
