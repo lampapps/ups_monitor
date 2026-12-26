@@ -67,7 +67,7 @@ def test_bad_values_rejected(tmp_path):
         load_config(write(tmp_path, text), env={})
 
 
-def test_check_now_button_defaults_on_and_can_be_disabled(tmp_path):
-    assert load_config(write(tmp_path, "ups:\n  host: x\n"), env={}).web.allow_check_now is True
-    off = load_config(write(tmp_path, "ups:\n  host: x\nweb:\n  allow_check_now: false\n"), env={})
-    assert off.web.allow_check_now is False
+def test_the_removed_check_now_key_is_still_accepted(tmp_path):
+    cfg = load_config(write(tmp_path, "ups:\n  host: x\nweb:\n  allow_check_now: false\n"), env={})
+    assert cfg.web.port == 8080 and not hasattr(cfg.web, "allow_check_now")
+

@@ -14,7 +14,6 @@
   let lastCurrent = null;
   let rdBanner = null;
   let readinessState = "idle";
-  let pendingSince = null;
   let lastBucket = 60;
   const charts = {};
 
@@ -451,7 +450,6 @@
     attention: ["ATTENTION", "badge-crit"],
     unverified: ["NOT VERIFIED", "badge-unknown"],
   };
-  const NO_PICKUP_MS = 180000;
 
   function stepCell(step) {
     const td = el("td");
@@ -505,19 +503,10 @@
     parts.push(d.interval_hours > 0 ? "runs automatically every " + d.interval_hours + " h" : "automatic checks are off");
     setText("rd-summary", parts.join(" · "));
 
-    const btn = $("rd-check");
-    btn.hidden = !d.allow_check_now;
-    btn.disabled = d.state !== "idle" || !d.monitor_alive;
-    btn.textContent = d.state === "running" ? "Checking…" : d.state === "pending" ? "Waiting for monitor…" : "Check now";
-    if (d.state === "pending") {
-      if (pendingSince === null) pendingSince = Date.now();
-    } else {
-      pendingSince = null;
-    }
     let status = "";
     if (!d.monitor_alive) status = "The monitor is not running.";
-    else if (d.state === "pending" && Date.now() - pendingSince > NO_PICKUP_MS) status = "The monitor has not picked up the request.";
-    else if (d.state === "idle" && d.note) status = d.note;
+    else if (d.state === "running") status = "Checking…";
+    else if (d.note) status = d.note;
     setText("rd-status", status);
 
     const failed = d.targets.filter((t) => t.overall === "attention").map((t) => t.name);
@@ -535,24 +524,6 @@
     try {
       renderReadiness(await getJson("/api/readiness"));
     } catch (e) { /* the status banner already reports connection problems */ }
-  }
-
-  async function requestCheck() {
-    $("rd-check").disabled = true;
-    setText("rd-status", "Requesting…");
-    try {
-      const resp = await fetch("/api/check-now", { method: "POST", headers: { "X-Requested-With": "ups-monitor-ui" }, cache: "no-store" });
-      const body = await resp.json().catch(() => ({}));
-      if (!resp.ok && resp.status !== 409) {
-        setText("rd-status", body.error || "Request failed (HTTP " + resp.status + ")");
-        return;
-      }
-    } catch (e) {
-      setText("rd-status", "Request failed: " + e.message);
-      return;
-    } finally {
-      await refreshReadiness();
-    }
   }
 
   // ---------------------------------------------------------------- wiring
@@ -604,7 +575,6 @@
     refreshEvents();
     refreshRuns();
     refreshReadiness();
-    $("rd-check").addEventListener("click", requestCheck);
 
     loop(refreshCurrent, () => Math.max(pollInterval, 2) * 1000);
     loop(refreshHistory, () => (range === "1h" || range === "6h" ? 30000 : 120000));

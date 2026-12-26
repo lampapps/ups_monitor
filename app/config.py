@@ -102,8 +102,15 @@ class KumaConfig(_Model):
 class WebConfig(_Model):
     host: str = "0.0.0.0"
     port: int = Field(8080, ge=1, le=65535)
-    # The "Check now" button is the only action the web UI can perform.
-    allow_check_now: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_removed_keys(cls, data):
+        # The dashboard no longer has a "Check now" button (it moved to the admin console); an old config.yaml
+        # that still sets web.allow_check_now must keep loading.
+        if isinstance(data, dict):
+            data = {k: v for k, v in data.items() if k != "allow_check_now"}
+        return data
 
 
 class RetentionConfig(_Model):
@@ -137,8 +144,9 @@ class Config(_Model):
 
 
 def load_config(
-    path: Path = settings.CONFIG_PATH, env: Mapping[str, str] | None = None, check_env: bool = True
+    path: Path | None = None, env: Mapping[str, str] | None = None, check_env: bool = True
 ) -> Config:
+    path = settings.CONFIG_PATH if path is None else path  # late, so tests can point it elsewhere
     env = os.environ if env is None else env
     try:
         raw = yaml.safe_load(Path(path).read_text()) or {}

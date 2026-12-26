@@ -221,7 +221,7 @@ def make(db_path, tmp_path, runner, events=None, cfg=None, **kw):
     kw.setdefault("first_delay_s", 0)
     s = PreflightScheduler(
         cfg or cfg_of("a", shutdown_self=False, preflight_interval_hours=0.00001), runner, events,
-        conn_factory=lambda: db.connect(db_path), request_path=tmp_path / "req", **kw,
+        conn_factory=lambda: db.connect(db_path), **kw,
     )
     return s, events
 
@@ -316,23 +316,6 @@ def test_recovery_is_reported_once(db_path, tmp_path):
     assert events.types() == ["preflight_failed", "preflight_ok"]
 
 
-def test_request_file_triggers_exactly_one_manual_check(db_path, tmp_path):
-    stop = threading.Event()
-    runner = healthy()
-    runner.on_ssh = lambda m: None
-    s, _ = make(db_path, tmp_path, runner, cfg=cfg_of("a", shutdown_self=False, preflight_interval_hours=0))
-    runs = []
-    original = s.run_once
-    s.run_once = lambda trigger="daily": (runs.append(trigger), original(trigger), stop.set())[1]
-    t = threading.Thread(target=s.run, args=(stop,))
-    t.start()
-    stop.wait(0.2)  # the request must arrive after startup, which discards leftovers
-    (tmp_path / "req").write_text("")
-    t.join(5)
-    assert not t.is_alive() and runs == ["manual"] and not (tmp_path / "req").exists()
-    assert stored(db_path)[0][0]["trigger"] == "manual"
-
-
 def test_scheduled_runs_are_startup_then_daily(db_path, tmp_path):
     stop = threading.Event()
     s, _ = make(db_path, tmp_path, healthy())
@@ -345,22 +328,16 @@ def test_scheduled_runs_are_startup_then_daily(db_path, tmp_path):
     assert not t.is_alive() and runs[:3] == ["startup", "daily", "daily"]
 
 
-def test_interval_zero_disables_only_the_schedule(db_path, tmp_path):
+def test_interval_zero_disables_the_schedule(db_path, tmp_path):
     stop = threading.Event()
     runner = healthy()
     s, _ = make(db_path, tmp_path, runner, cfg=cfg_of("a", shutdown_self=False, preflight_interval_hours=0))
     t = threading.Thread(target=s.run, args=(stop,))
     t.start()
-    stop.wait(0.15)
-    assert runner.calls == []
-    (tmp_path / "req").write_text("")
-    for _ in range(100):
-        if stored(db_path)[0]:
-            break
-        stop.wait(0.05)
+    stop.wait(0.2)
     stop.set()
     t.join(5)
-    assert stored(db_path)[0][0]["trigger"] == "manual"
+    assert runner.calls == [] and stored(db_path)[0] == []
 
 
 def test_startup_cleans_up_after_a_crash(db_path, tmp_path):
@@ -368,14 +345,12 @@ def test_startup_cleans_up_after_a_crash(db_path, tmp_path):
     readiness.save(c, [TargetCheck("removed-machine", 1)], 1, "daily")
     readiness.set_run(c, 1, "running", "manual", started_ts=1)
     c.close()
-    (tmp_path / "req").write_text("")
     stop = threading.Event()
     stop.set()
     s, _ = make(db_path, tmp_path, healthy(), cfg=cfg_of("a", shutdown_self=False, preflight_interval_hours=0))
     s.run(stop)
     rows, run = stored(db_path)
     assert rows == [] and run["state"] == "idle" and run["note"] == "monitor restarted"
-    assert not (tmp_path / "req").exists()
 
 
 def test_loop_survives_a_failing_check(db_path, tmp_path):
@@ -401,10 +376,8 @@ def test_database_problems_do_not_stop_the_check_or_the_alert(tmp_path):
         raise sqlite3.OperationalError("unable to open database file")
 
     events = Events()
-    s = PreflightScheduler(cfg_of("a", shutdown_self=False), broken(), events, conn_factory=no_db,
-                           request_path=tmp_path / "req")
+    s = PreflightScheduler(cfg_of("a", shutdown_self=False), broken(), events, conn_factory=no_db)
     assert s.run_once("daily") is True
     assert events.types() == ["preflight_failed"]
-    s = PreflightScheduler(cfg_of("a", shutdown_self=False), healthy(), events, conn_factory=None,
-                           request_path=tmp_path / "req2")
+    s = PreflightScheduler(cfg_of("a", shutdown_self=False), healthy(), events, conn_factory=None)
     assert s.run_once("manual") is True

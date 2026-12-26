@@ -1,4 +1,5 @@
 import getpass
+import os
 import shutil
 import subprocess
 
@@ -7,7 +8,13 @@ import pytest
 from app import settings
 
 DEPLOY = settings.BASE_DIR / "deploy"
-SCRIPTS = [DEPLOY / "install.sh", DEPLOY / "setup-target.sh", settings.BASE_DIR / "setup.sh"]
+SCRIPTS = [
+    DEPLOY / "install.sh",
+    DEPLOY / "bootstrap.sh",
+    DEPLOY / "command.sh",
+    DEPLOY / "setup-target.sh",
+    settings.BASE_DIR / "setup.sh",
+]
 
 
 def run(args, **kw):
@@ -140,3 +147,161 @@ def test_install_runs_the_config_check_from_the_project_root(tmp_path):
     # Invoked from another directory the script must still find its units.
     result = run([DEPLOY / "install.sh", "--render-only", tmp_path / "out", "--user", "svcuser"], cwd=other)
     assert result.returncode == 0 and (tmp_path / "out" / "ups-monitor.service").exists()
+
+
+# ---------------------------------------------------------------- bootstrap.sh, command.sh, install.sh options
+
+BOOTSTRAP = DEPLOY / "bootstrap.sh"
+
+
+def bootstrap(*args, env=None):
+    return subprocess.run(
+        ["bash", str(BOOTSTRAP), "--dry-run", "--no-deps", "--user", "no-such-account", "--ref", "v0.0.1", *map(str, args)],
+        capture_output=True, text=True, timeout=30, env=env,
+    )
+
+
+def test_bootstrap_dry_run_shows_every_step_and_changes_nothing(tmp_path):
+    target = tmp_path / "ups"
+    result = bootstrap("--dir", target, "--install-units")
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert "+ useradd --system --no-create-home --shell /usr/sbin/nologin no-such-account" in out
+    assert f"clone --quiet --branch v0.0.1 https://github.com/lampapps/ups_monitor.git {target}" in out
+    assert f"+ UPS_SERVICE_USER=no-such-account {target}/setup.sh --quiet" in out
+    assert f"+ {target}/deploy/install.sh --name ups-monitor --wrapper-only" in out
+    assert f"+ {target}/deploy/install.sh --name ups-monitor --user no-such-account\n" in out
+    assert not target.exists()
+
+
+def test_bootstrap_installs_the_services_only_when_asked(tmp_path):
+    out = bootstrap("--dir", tmp_path / "a").stdout
+    assert "--wrapper-only" in out and "systemd units" not in out
+
+
+def test_bootstrap_defaults_to_opt_ups_monitor():
+    assert "/opt/ups-monitor" in bootstrap().stdout
+
+
+def test_bootstrap_imports_an_existing_install_and_takes_over_its_units(tmp_path):
+    old = tmp_path / "old"
+    (old / "keys").mkdir(parents=True)
+    (old / "config.yaml").write_text("ups: {host: x}\n")
+    (old / ".env").write_text("")
+    target = tmp_path / "new"
+    out = bootstrap("--dir", target, "--import-from", old, "--install-units").stdout
+    for item in ("config.yaml", ".env", "keys"):
+        assert f"+ cp -a {old}/{item} {target}/{item}" in out
+    assert "--user no-such-account --take-over" in out
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["--user", "root"], ["--dir", "relative"], ["--name", "Bad_Name"], ["--ref", "a;b"], ["--import-from", "/nonexistent"],
+     ["--bogus"]],
+)
+def test_bootstrap_rejects_bad_arguments(args):
+    assert subprocess.run(["bash", str(BOOTSTRAP), "--dry-run", *args], capture_output=True, timeout=30).returncode != 0
+
+
+def test_bootstrap_needs_root_unless_dry():
+    if getpass.getuser() == "root":
+        pytest.skip("running as root")
+    result = run([BOOTSTRAP, "--no-deps"])
+    assert result.returncode != 0 and "run as root" in result.stderr
+
+
+@pytest.fixture
+def render(tmp_path):
+    """The deploy scripts copied beside a fake install, so the rendered files name a known directory."""
+    root = tmp_path / "ups"
+    shutil.copytree(DEPLOY, root / "deploy")
+    shutil.copy(settings.BASE_DIR / "setup.sh", root / "setup.sh")
+
+    def go(*args, env=None):
+        out = root / "out"
+        result = subprocess.run(
+            [str(root / "deploy" / "install.sh"), *map(str, args), "--render-only", str(out)],
+            capture_output=True, text=True, timeout=30, env={**os.environ, "UPS_UNIT_DIR": str(root / "no-units"), **(env or {})},
+        )
+        return result, out
+
+    go.root = root
+    return go
+
+
+def installed_unit(root, text, name="ups-monitor"):
+    units = root / "installed-units"
+    units.mkdir(exist_ok=True)
+    (units / f"{name}.service").write_text(text)
+    return {"UPS_UNIT_DIR": str(units)}
+
+
+def test_the_default_service_user_is_the_dedicated_account(render):
+    result, out = render()
+    assert result.returncode == 0, result.stderr
+    assert "User=ups-monitor\n" in (out / "ups-monitor.service").read_text()
+
+
+def test_a_rerun_keeps_the_user_of_the_installed_units(render):
+    env = installed_unit(render.root, f"[Service]\nUser=svc\nWorkingDirectory={render.root}\n")
+    result, out = render(env=env)
+    assert "User=svc" in (out / "ups-web.service").read_text() and "Keeping user svc" in result.stdout
+    result, out = render("--user", "other", env=env)
+    assert "User=other" in (out / "ups-web.service").read_text()
+
+
+def test_the_user_of_another_install_is_not_kept(render):
+    env = installed_unit(render.root, "[Service]\nUser=jim\nWorkingDirectory=/home/jim/old\n")
+    _, out = render(env=env)
+    assert "User=ups-monitor\n" in (out / "ups-monitor.service").read_text()
+
+
+def test_units_of_another_install_are_not_overwritten_unless_taken_over(tmp_path):
+    units = tmp_path / "units"
+    units.mkdir()
+    (units / "ups-monitor.service").write_text("[Service]\nWorkingDirectory=/opt/other\n")
+    env = {**os.environ, "UPS_UNIT_DIR": str(units)}
+    result = subprocess.run([str(DEPLOY / "install.sh"), "--user", "nobody"], capture_output=True, text=True, env=env, timeout=30)
+    assert result.returncode != 0 and "belongs to the install in /opt/other" in result.stderr
+
+
+def test_the_command_is_rendered_and_runs_the_app_as_root(render):
+    result, out = render()
+    command = (out / "ups-monitor.command").read_text()
+    assert f"# UPS Monitor wrapper for {render.root} (" in command and "@APP_DIR@" not in command
+    fake = render.root / ".venv" / "bin" / "python"
+    fake.parent.mkdir(parents=True)
+    fake.write_text('#!/bin/sh\necho "cwd=$PWD args=$*"\n')
+    fake.chmod(0o755)
+    command_path = out / "ups-monitor.command"
+    command_path.chmod(0o755)
+    bin_dir = render.root / "fakebin"
+    bin_dir.mkdir()
+    for name, body in (("id", "echo 0"), ("sudo", 'echo "sudo $*"')):
+        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+    def call(*args):
+        return subprocess.run([str(command_path), *args], capture_output=True, text=True, env=env, timeout=30).stdout.strip()
+
+    assert call() == f"cwd={render.root} args=-m app admin"
+    assert call("check", "--trust-new-hosts") == f"cwd={render.root} args=-m app check --trust-new-hosts"
+    (bin_dir / "id").write_text("#!/bin/sh\necho 1000\n")
+    assert call("check") == f"sudo -- {command_path} check"
+
+
+def test_wrapper_only_excludes_no_wrapper_and_needs_root(render):
+    script = str(render.root / "deploy" / "install.sh")
+    both = subprocess.run([script, "--wrapper-only", "--no-wrapper"], capture_output=True, text=True, timeout=30)
+    assert both.returncode != 0 and "contradict" in both.stderr
+    if getpass.getuser() != "root":
+        alone = subprocess.run([script, "--wrapper-only"], capture_output=True, text=True, timeout=30)
+        assert alone.returncode != 0 and "run with sudo" in alone.stderr
+
+
+def test_the_sudoers_rule_is_written_as_a_whole_file_for_the_service_account():
+    script = (DEPLOY / "install.sh").read_text()
+    assert 'SUDOERS=$SUDOERS_DIR/ups-monitor' in script and '> "$tmp"' in script
+    assert "fix_permissions" in script and script.index("fix_permissions") < script.index("-m app config")

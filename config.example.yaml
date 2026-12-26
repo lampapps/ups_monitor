@@ -67,7 +67,6 @@ kuma:
 web:
   host: 0.0.0.0
   port: 8080
-  allow_check_now: true          # the dashboard's "Check now" button; false makes the UI fully read-only
 
 retention:
   raw_days: 30

@@ -7,6 +7,8 @@ estimated runtime falls to a configured number of minutes.
 - Settings: `config.yaml` (tunables) and `.env` (secrets). Constants live in `app/settings.py`.
 - Two services: `ups-monitor` (polling, alerts, shutdown) and `ups-web` (read-only UI on `web.port`, default 8080).
 - Everything the app owns lives in this directory: code, `.venv`, `config.yaml`, `.env`, `data/ups.db`, `keys/`.
+- The web UI only shows. Everything you can do (check machines now, edit config, back up, update, manage the
+  services) is in the terminal admin console: `sudo ups-monitor`. See [docs/admin-console.md](docs/admin-console.md).
 
 ## Development
 
@@ -27,6 +29,13 @@ estimated runtime falls to a configured number of minutes.
 ```
 
 ## Installing on the production Pi
+
+Recommended: one command, `sudo bash deploy/bootstrap.sh`, which makes the `ups-monitor` service account, installs under
+`/opt/ups-monitor` (code owned by root, services unprivileged) and puts the `ups-monitor` command in `/usr/local/bin`.
+See [docs/install.md](docs/install.md), including moving an existing install with `--import-from`,
+[docs/updating.md](docs/updating.md) and [docs/backup.md](docs/backup.md).
+
+The manual steps below are what a development copy or an install in your own directory does.
 
 1. Copy the project directory over, leaving out `.venv/`, `data/`, `keys/` and `.env`, and run `./setup.sh` there.
    Every installation makes its own SSH key; do not copy the dev key. The script is safe to re-run and never
@@ -80,9 +89,8 @@ The dashboard's **Shutdown readiness** panel shows, per machine in shutdown orde
 Everything is verified except the actual power-off, which only a manual live test can prove.
 
 - The monitor runs the check 60 s after it starts and then every `shutdown.preflight_interval_hours` (default 24).
-- **Check now** runs it immediately: the web service drops a request file in `data/` and the monitor picks it up within
-  a couple of seconds. It needs the monitor running, and is the only action the web UI can perform; set
-  `web.allow_check_now: false` to remove it. `python -m app check` also updates the panel.
+- **Check now** is in the admin console (Machines tab, or `ups-monitor check`); the web UI cannot trigger anything.
+  Either way the result appears on the dashboard.
 - A target that has not been checked in twice the interval shows as *not verified*. Failures are emailed
   (`preflight_failed`); pressing the button repeatedly does not repeat the email.
 - *Partial* means everything required passed but the dry-run is not enabled on that target: re-run `setup-target.sh`
@@ -122,8 +130,10 @@ sudo systemctl reset-failed ups-monitor          # clear a failed state after fi
 
 Stopping `ups-web` only removes the dashboard; the monitor keeps running independently.
 
+The console's Service tab does the same, and `sudo ups-monitor update` installs a new release.
+
 - Logs: `journalctl -u ups-monitor -f` and `journalctl -u ups-web`.
 - Data: `data/ups.db` (SQLite, WAL). Raw samples are kept `retention.raw_days`, 1-minute averages `retention.rollup_days`,
-  events `retention.events_days` and shutdown history `retention.shutdown_days` (all default 365). Back up with `sqlite3 data/ups.db ".backup 'ups-backup.db'"`.
+  events `retention.events_days` and shutdown history `retention.shutdown_days` (all default 365). Back up with `sudo ups-monitor backup` (database, config, `.env` and keys in one 0600 bundle).
 - The NUT server has a client limit, so the monitor holds one short connection per poll and never more.
 - Never run a real poweroff while developing. Tests block all process launches, and the drill forces dry run.

@@ -3,7 +3,6 @@
 import json
 import math
 import sqlite3
-from pathlib import Path
 
 from .. import readiness as readiness_store
 from .. import settings
@@ -127,7 +126,7 @@ def _steps(row: sqlite3.Row) -> dict:
 
 
 def readiness_view(
-    conn: sqlite3.Connection, cfg: ShutdownConfig, now: int, request_path: Path, monitor_alive: bool
+    conn: sqlite3.Connection, cfg: ShutdownConfig, now: int, monitor_alive: bool
 ) -> dict:
     """Configured machines in shutdown order, each with its latest readiness result (if any)."""
     rows = {r["name"]: r for r in readiness_store.load(conn)}
@@ -151,8 +150,6 @@ def readiness_view(
 
     if run["state"] == "running" and monitor_alive:
         state = "running"
-    elif request_path.exists():
-        state = "pending"
     else:
         state = "idle"
     return {

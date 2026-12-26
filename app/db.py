@@ -109,7 +109,8 @@ MIGRATIONS: list[str] = [
 ]
 
 
-def connect(path: Path = settings.DB_PATH, *, shared: bool = False) -> sqlite3.Connection:
+def connect(path: Path | None = None, *, shared: bool = False) -> sqlite3.Connection:
+    path = path or settings.DB_PATH  # looked up late so a moved install (and tests) are honoured
     # shared=True lets several threads use one connection; callers must serialise with a lock.
     conn = sqlite3.connect(path, timeout=settings.DB_BUSY_TIMEOUT_MS / 1000, check_same_thread=not shared)
     conn.row_factory = sqlite3.Row
@@ -121,7 +122,8 @@ def connect(path: Path = settings.DB_PATH, *, shared: bool = False) -> sqlite3.C
     return conn
 
 
-def connect_readonly(path: Path = settings.DB_PATH) -> sqlite3.Connection:
+def connect_readonly(path: Path | None = None) -> sqlite3.Connection:
+    path = path or settings.DB_PATH
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=settings.DB_BUSY_TIMEOUT_MS / 1000)
     conn.row_factory = sqlite3.Row
     return conn
@@ -150,7 +152,8 @@ def add_event(
         )
 
 
-def init_db(path: Path = settings.DB_PATH) -> int:
+def init_db(path: Path | None = None) -> int:
+    path = path or settings.DB_PATH
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with connect(path) as conn:
         return migrate(conn)

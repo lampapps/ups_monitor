@@ -1,11 +1,10 @@
-"""Runs the shutdown-readiness check on a schedule and on request, stores the results and raises alerts."""
+"""Runs the shutdown-readiness check on a schedule, stores the results and raises alerts."""
 
 import logging
 import sqlite3
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 
 from . import readiness, settings
 from .config import ShutdownConfig
@@ -25,7 +24,6 @@ class PreflightScheduler:
         conn_factory: Callable[[], sqlite3.Connection] | None = None,
         busy: Callable[[], bool] = lambda: False,
         first_delay_s: float = settings.PREFLIGHT_FIRST_DELAY_S,
-        request_path: Path = settings.CHECK_REQUEST_PATH,
         poll_s: float = settings.SCHEDULER_POLL_S,
         clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
@@ -36,7 +34,6 @@ class PreflightScheduler:
         self._conn_factory = conn_factory
         self._busy = busy
         self._first_delay_s = first_delay_s
-        self._request_path = Path(request_path)
         self._poll_s = poll_s
         self._clock = clock
         self._monotonic = monotonic
@@ -111,18 +108,7 @@ class PreflightScheduler:
 
     # -- loop
 
-    def _consume_request(self) -> bool:
-        try:
-            self._request_path.unlink()
-            return True
-        except FileNotFoundError:
-            return False
-        except OSError:
-            log.exception("readiness: cannot remove the check-now request file")
-            return False
-
     def _startup(self) -> None:
-        self._consume_request()  # a request left behind by an earlier run is stale
         conn = self._open()
         if conn is None:
             return
@@ -144,9 +130,7 @@ class PreflightScheduler:
         first = True
         while not stop.wait(self._poll_s):
             trigger = None
-            if self._consume_request():
-                trigger = "manual"
-            elif due is not None and self._monotonic() >= due:
+            if due is not None and self._monotonic() >= due:
                 trigger = "startup" if first else "daily"
                 first = False
                 due = self._monotonic() + interval

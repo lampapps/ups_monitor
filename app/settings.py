@@ -1,10 +1,31 @@
 """Application-wide constants. Tunable values belong in config.yaml, secrets in .env."""
 
+import logging
+import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-VERSION = "0.1.3"
+
+def read_version(path: Path) -> str:
+    """The MAJOR.MINOR.PATCH number in a VERSION file, or 'unknown' when it is missing or malformed."""
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        text = ""
+    if not re.fullmatch(r"\d+\.\d+\.\d+", text):
+        logging.getLogger(__name__).warning("%s is missing or not MAJOR.MINOR.PATCH; version is unknown", path)
+        return "unknown"
+    return text
+
+
+VERSION_PATH = Path(__file__).resolve().parent.parent / "VERSION"
+VERSION = read_version(VERSION_PATH)
+
+# The account the services run as; the installed unit's User= wins (see perms.service_user).
+# UPS_SERVICE_USER lets bootstrap.sh --user name it before any unit exists.
+SERVICE_USER = os.environ.get("UPS_SERVICE_USER") or "ups-monitor"
 
 # Everything the app owns lives under BASE_DIR, so the tree can be moved.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -72,9 +93,6 @@ PREFLIGHT_FIRST_DELAY_S = 60
 DRYRUN_COMMAND = "sudo -n /usr/bin/systemctl poweroff --dry-run"
 HOSTNAME_COMMAND = "hostname"
 
-# "Check now": the web service drops this file, the monitor consumes it and runs the readiness check.
-CHECK_REQUEST_PATH = DATA_DIR / "check-now.request"
-CHECK_COOLDOWN_S = 30
 SCHEDULER_POLL_S = 2
 
 # Email: every event the owner can switch on or off under smtp.events, with its default.

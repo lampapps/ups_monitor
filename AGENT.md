@@ -17,8 +17,9 @@ Build in the milestone order at the end, and stop at the end of each milestone.
 |---|---|
 | Host | Raspberry Pi with **NVMe drive** (not an SD card). It also acts as an app server that runs other apps. |
 | Storage | **SQLite**, stored **locally inside the app's own directory tree**. No NAS dependency. |
-| Configuration | The web UI has **no configuration ability** other than light and dark mode theme. |
+| Configuration | The web UI has **no configuration ability** and **no actions**, other than light and dark mode theme. |
 | Web access | LAN only, no login, **no allowed-networks list**. |
+| Administration | A Textual admin console (`ups-monitor`, `app/admin/`) does every action; the web UI triggers nothing (the former "Check now" moved there). Production: code owned by root, services run as account `ups-monitor`. Releases are git tags; `app/update.py` installs them. |
 | Shutdown order | **Configurable in `config.yaml`**, with no limit on the number of machines. See section 7. |
 | Notifications | **SMTP email.** |
 | Monitoring | **Uptime Kuma** must be able to monitor the app. |

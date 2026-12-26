@@ -1,12 +1,10 @@
-"""Web UI. The database is opened read-only; the only action is the optional "Check now" request."""
+"""Web UI. Read-only: the database is opened read-only and no route changes anything."""
 
 import logging
-import os
 import sqlite3
 import time
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from flask import Flask, abort, g, jsonify, render_template, request, url_for
 
@@ -23,7 +21,6 @@ def create_app(
     db_path: Path = settings.DB_PATH,
     cfg: Config | None = None,
     clock: Callable[[], float] = time.time,
-    request_path: Path = settings.CHECK_REQUEST_PATH,
 ) -> Flask:
     # The web process may not have the .env secrets, and it never needs them.
     cfg = cfg or load_config(check_env=False)
@@ -140,41 +137,7 @@ def create_app(
     @app.get("/api/readiness")
     def api_readiness():
         now = int(clock())
-        view = queries.readiness_view(conn(), cfg.shutdown, now, request_path, monitor_alive(now))
-        view["allow_check_now"] = cfg.web.allow_check_now
-        view["cooldown_s"] = settings.CHECK_COOLDOWN_S
-        return jsonify(view)
-
-    @app.post("/api/check-now")
-    def api_check_now():
-        if not cfg.web.allow_check_now:
-            abort(404)
-        # A custom header and a same-origin check keep other web pages from triggering this.
-        if request.headers.get("X-Requested-With") != "ups-monitor-ui":
-            return jsonify(error="missing X-Requested-With header"), 403
-        origin = request.headers.get("Origin")
-        if origin is not None and urlsplit(origin).netloc != request.host:
-            return jsonify(error="cross-origin request refused"), 403
-
-        now = int(clock())
-        alive = monitor_alive(now)
-        if not alive:
-            return jsonify(error="the monitor is not running"), 503
-        view = queries.readiness_view(conn(), cfg.shutdown, now, request_path, alive)
-        if view["state"] != "idle":
-            return jsonify(error="a check is already pending or running", state=view["state"]), 409
-        finished = view["finished_ts"]
-        if finished and now - finished < settings.CHECK_COOLDOWN_S:
-            wait = settings.CHECK_COOLDOWN_S - (now - finished)
-            return jsonify(error="a check finished moments ago", retry_after_s=wait), 429
-        try:
-            os.close(os.open(request_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        except FileExistsError:
-            return jsonify(error="a check is already pending or running", state="pending"), 409
-        except OSError:
-            log.exception("cannot create the check-now request file")
-            return jsonify(error="could not create the request"), 500
-        return jsonify(state="pending"), 202
+        return jsonify(queries.readiness_view(conn(), cfg.shutdown, now, monitor_alive(now)))
 
     @app.get("/api/history")
     def api_history():
